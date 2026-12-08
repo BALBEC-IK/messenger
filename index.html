@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Мессенджер</title>
+<style>
+:root{--bg:#f3f1f8;--card:#fff;--ink:#1c1930;--muted:#6b6785;--accent:#5b3fd9;--on:#fff;--line:#ddd8ee;--err:#c22f4d;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#12111c;--card:#1c1a2b;--ink:#eeebfa;--muted:#9a95b8;--accent:#a592ff;--on:#12111c;--line:#2e2b45;--err:#ff7a93;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding-top:env(safe-area-inset-top,0)}
+main{max-width:480px;margin:0 auto;padding:32px 20px 110px}
+h1{font-size:28px;line-height:1.15;margin:0 0 6px;letter-spacing:-.02em}
+p.sub{margin:0 0 22px;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+label{display:block;font-size:14px;color:var(--muted);margin:14px 0 6px}
+input{width:100%;padding:13px 14px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px}
+input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;cursor:pointer}
+.main-btn{width:100%;margin-top:22px;padding:14px;border:0;border-radius:10px;background:var(--accent);color:var(--on);font-weight:600}
+.main-btn:disabled{opacity:.6}
+.link{background:none;border:0;color:var(--accent);padding:10px 0 0;margin-top:8px;width:100%;text-align:center}
+.msg{margin-top:14px;font-size:14px;min-height:20px}
+.msg.err{color:var(--err)}.msg.ok{color:var(--muted)}
+.hidden{display:none}
+.id{font-size:44px;font-weight:700;letter-spacing:-.03em;margin:4px 0 8px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.row span:first-child{color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:40px 10px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0)}
+nav button{flex:1;padding:14px 4px;border:0;background:none;color:var(--muted);font-size:15px}
+nav button.on{color:var(--accent);font-weight:700}
+.user{padding:14px 0;border-top:1px solid var(--line)}
+.user:first-child{border-top:0}
+.user b{font-size:18px}
+.user small{display:block;color:var(--muted)}
+.mini{margin:8px 8px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);font-size:14px}
+.mini:disabled{opacity:.4}
+</style>
+</head>
+<body>
+<main>
+  <section id="auth">
+    <h1 id="title">Вход</h1>
+    <p class="sub" id="sub">Войди в свой аккаунт.</p>
+    <div class="card">
+      <div id="nickWrap" class="hidden">
+        <label for="nick">Ник (без пробелов)</label>
+        <input id="nick" maxlength="30" autocomplete="nickname">
+        <label for="invite">Код приглашения</label>
+        <input id="invite" autocomplete="off" autocapitalize="off">
+      </div>
+      <label for="email">Почта</label>
+      <input id="email" type="email" autocomplete="email" inputmode="email">
+      <label for="pass">Пароль (от 8 символов, без пробелов)</label>
+      <input id="pass" type="password" autocomplete="current-password">
+      <button class="main-btn" id="go">Войти</button>
+      <div class="msg" id="msg" role="status"></div>
+      <button class="link" id="switch">Нет аккаунта? Создать</button>
+    </div>
+  </section>
+
+  <div id="app" class="hidden">
+    <section id="t-feed"><h1>Лента</h1><p class="sub">Посты друзей.</p><div class="card empty">Постов пока нет.</div></section>
+    <section id="t-chats" class="hidden"><h1>Чаты</h1><p class="sub">Личные сообщения.</p><div class="card empty">Чаты появятся на следующем этапе.</div></section>
+    <section id="t-settings" class="hidden">
+      <h1>Настройки</h1><p class="sub" id="hi"></p>
+      <div class="card">
+        <div style="color:var(--muted)">Твой ID</div>
+        <div class="id" id="pid"></div>
+        <div class="row"><span>Ник</span><span id="pnick"></span></div>
+        <button class="main-btn" id="logout">Выйти из аккаунта</button>
+      </div>
+    </section>
+    <section id="t-dev" class="hidden">
+      <h1>Разработчик</h1><p class="sub" id="devcount"></p>
+      <div class="card" id="users"></div>
+    </section>
+  </div>
+</main>
+<nav id="nav" class="hidden">
+  <button data-t="feed" class="on">Лента</button>
+  <button data-t="chats">Чаты</button>
+  <button data-t="settings">Настройки</button>
+  <button data-t="dev" id="devbtn" class="hidden">Админ</button>
+</nav>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
+const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+let isSignup = false;
+
+["nick","pass"].forEach(id => $(id).addEventListener("input", e => { e.target.value = e.target.value.replace(/\s/g, ""); }));
+
+function say(t, k){ const m=$("msg"); m.textContent=t; m.className="msg "+(k||""); }
+function setMode(s){
+  isSignup = s;
+  $("nickWrap").classList.toggle("hidden", !s);
+  $("title").textContent = s ? "Регистрация" : "Вход";
+  $("sub").textContent = s ? "Создай аккаунт: почта, ник и пароль." : "Войди в свой аккаунт.";
+  $("go").textContent = s ? "Создать аккаунт" : "Войти";
+  $("switch").textContent = s ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Создать";
+  $("pass").autocomplete = s ? "new-password" : "current-password";
+  say("");
+}
+function explain(err){
+  const t = (err && err.message || "").toLowerCase();
+  if (t.includes("invalid login")) return "Неверная почта или пароль.";
+  if (t.includes("already registered") || t.includes("already been registered")) return "Эта почта уже занята.";
+  if (t.includes("rate limit")) return "Слишком много попыток. Подожди немного и повтори.";
+  if (t.includes("email not confirmed")) return "Почта не подтверждена. Проверь письмо.";
+  if (t.includes("database error")) return "Не получилось создать аккаунт. Проверь код приглашения.";
+  if (t.includes("fetch") || t.includes("network")) return "Нет связи с сервером. Проверь интернет.";
+  return "Не получилось: " + (err && err.message || "неизвестная ошибка");
+}
+
+function openTab(t){
+  ["feed","chats","settings","dev"].forEach(x => $("t-"+x).classList.toggle("hidden", x !== t));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  if (t === "dev") loadUsers();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => openTab(b.dataset.t));
+
+async function showHome(user){
+  const { data: p, error } = await db.from("profiles").select("public_id,nickname,role").eq("id", user.id).single();
+  if (error || !p){ say("Не удалось загрузить профиль.", "err"); return; }
+  $("auth").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("nav").classList.remove("hidden");
+  $("hi").textContent = "Привет, " + p.nickname + "!";
+  $("pid").textContent = p.public_id;
+  $("pnick").textContent = p.nickname;
+  $("devbtn").classList.toggle("hidden", p.role !== "admin");
+  openTab("feed");
+  db.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", user.id).then(()=>{});
+}
+
+async function loadUsers(){
+  const box = $("users"); box.textContent = "Загрузка…";
+  const { data, error } = await db.from("profiles").select("id,public_id,nickname,role,avatar_url,bg_url,created_at,last_seen").order("created_at");
+  if (error){ box.textContent = "Не удалось загрузить список."; return; }
+  $("devcount").textContent = "Всего аккаунтов: " + data.length;
+  box.textContent = "";
+  data.forEach(u => {
+    const d = document.createElement("div"); d.className = "user";
+    const b = document.createElement("b"); b.textContent = u.public_id + " · " + u.nickname + (u.role === "admin" ? " (админ)" : "");
+    const s = document.createElement("small");
+    s.textContent = "Создан: " + new Date(u.created_at).toLocaleDateString("ru") + ", был в сети: " + new Date(u.last_seen).toLocaleString("ru");
+    d.append(b, s);
+    [["Убрать аву","avatar_url"],["Убрать фон","bg_url"]].forEach(([name, col]) => {
+      const btn = document.createElement("button"); btn.className = "mini"; btn.textContent = name; btn.disabled = !u[col];
+      btn.onclick = async () => { btn.disabled = true; await db.from("profiles").update({ [col]: null }).eq("id", u.id); loadUsers(); };
+      d.append(btn);
+    });
+    box.append(d);
+  });
+}
+
+$("switch").onclick = () => setMode(!isSignup);
+$("go").onclick = async () => {
+  const email = $("email").value.trim(), pass = $("pass").value, nick = $("nick").value.trim(), invite = $("invite").value.trim();
+  if (!email || !pass) return say("Заполни почту и пароль.", "err");
+  if (isSignup && !nick) return say("Придумай ник.", "err");
+  if (isSignup && !invite) return say("Введи код приглашения.", "err");
+  if (/\s/.test(pass) || /\s/.test(nick)) return say("В нике и пароле нельзя использовать пробелы.", "err");
+  if (isSignup && pass.length < 8) return say("Пароль должен быть не короче 8 символов.", "err");
+  $("go").disabled = true; say("Подожди…", "ok");
+  try {
+    if (isSignup){
+      const { data, error } = await db.auth.signUp({ email, password: pass, options: { data: { nickname: nick, invite } } });
+      if (error) throw error;
+      if (!data.session){ say("Аккаунт создан. Подтверди почту по ссылке из письма, потом войди.", "ok"); setMode(false); return; }
+      await showHome(data.user);
+    } else {
+      const { data, error } = await db.auth.signInWithPassword({ email, password: pass });
+      if (error) throw error;
+      await showHome(data.user);
+    }
+  } catch (e){ say(explain(e), "err"); }
+  finally { $("go").disabled = false; }
+};
+$("logout").onclick = async () => {
+  await db.auth.signOut(); $("pass").value = "";
+  $("app").classList.add("hidden"); $("nav").classList.add("hidden"); $("auth").classList.remove("hidden"); setMode(false);
+};
+db.auth.getSession().then(({ data }) => { if (data.session) showHome(data.session.user); });
+</script>
+</body>
+</html>
