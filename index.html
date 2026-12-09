@@ -35,7 +35,9 @@ nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);b
 nav button{flex:1;padding:14px 4px;border:0;background:none;color:var(--muted);font-size:15px}
 nav button.on{color:var(--accent);font-weight:700}
 .av{width:84px;height:84px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:700;color:var(--muted);border:3px solid var(--bg)}
-.banner{height:120px;border-radius:16px;background:var(--line)}
+.banner{height:120px;border-radius:16px;background:var(--line) center/cover}
+.av{overflow:hidden}.av img{width:100%;height:100%;object-fit:cover}
+label.mini{display:inline-block;cursor:pointer}
 .acctop{display:flex;justify-content:space-between;align-items:flex-end;margin:-42px 14px 8px}
 .gear{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px}
 .user{padding:14px 0;border-top:1px solid var(--line)}.user:first-child{border-top:0}.user b{font-size:18px}
@@ -54,6 +56,9 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 .g1{grid-template-columns:1fr}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr 1fr}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--line)}
 .g1 img{aspect-ratio:auto;max-height:420px}
+.chatrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid var(--line)}
+.chatrow:first-child{border-top:0}
+.chatrow small{display:block;color:var(--muted);font-size:13px}
 .toggle{min-width:64px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--accent);color:var(--on);font-size:14px;font-weight:600}
 .toggle[aria-pressed="false"]{background:none;color:var(--muted)}
 </style>
@@ -94,12 +99,22 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
       </div>
       <div id="posts"></div>
     </section>
-    <section id="t-chats" class="hidden"><h1>Чаты</h1><p class="sub">Личные сообщения.</p><div class="card empty">Чаты появятся на одном из следующих шагов.</div></section>
+    <section id="t-chats" class="hidden">
+      <h1>Чаты</h1>
+      <input id="q" placeholder="Поиск по ID или нику" autocomplete="off">
+      <div id="results" class="card hidden" style="margin-top:10px"></div>
+      <button class="mini" id="reqbtn">Запросы в друзья</button>
+      <div id="reqbox" class="card hidden" style="margin-top:10px"></div>
+      <div class="card" id="friends" style="margin-top:14px"></div>
+    </section>
 
     <section id="t-account" class="hidden">
-      <div class="banner"></div>
+      <div class="banner" id="banner"></div>
       <div class="acctop"><div class="av" id="accav"></div><button class="gear" id="gear" aria-label="Настройки">⚙</button></div>
       <h1 id="accnick"></h1><p class="sub" id="accid"></p>
+      <label class="mini">Сменить аву<input id="avfile" type="file" accept="image/*" hidden></label>
+      <label class="mini">Сменить фон<input id="bgfile" type="file" accept="image/*" hidden></label>
+      <div class="msg" id="accmsg"></div>
       <div class="card"><b>Лайки</b><small style="display:block;color:var(--muted)">Здесь будут твои лайки. Их видишь только ты.</small></div>
     </section>
 
@@ -129,7 +144,7 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.6.0";
 const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -190,19 +205,42 @@ function openTab(t){
   const on = t === "settings" ? "account" : t;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === on));
   if (t === "feed") loadPosts();
+  if (t === "chats") loadFriends();
   if (t === "dev") loadUsers();
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => openTab(b.dataset.t));
 $("gear").onclick = () => openTab("settings");
 $("sback").onclick = () => openTab("account");
 
+function paintAccount(){
+  $("accnick").textContent = me.nickname + badge(me);
+  $("accid").textContent = "ID: " + me.public_id;
+  const a = $("accav"); a.textContent = "";
+  if (me.avatar_url){ const i = new Image(); i.src = me.avatar_url; i.alt = ""; a.append(i); }
+  else a.textContent = me.nickname.slice(0, 1).toUpperCase();
+  $("banner").style.backgroundImage = me.bg_url ? `url("${me.bg_url}")` : "none";
+}
+function amsg(t, k){ const m = $("accmsg"); m.textContent = t; m.className = "msg " + (k || ""); }
+async function setImg(input, col, prefix, max){
+  const file = input.files[0]; input.value = "";
+  if (!file) return; amsg("Загружаю…", "ok");
+  try {
+    const url = await upload(file, prefix, max);
+    const { error } = await db.from("profiles").update({ [col]: url }).eq("id", me.id);
+    if (error) throw error;
+    const old = me[col]; me[col] = url; paintAccount(); amsg("Готово.", "ok");
+    const op = old ? decodeURIComponent(old.split("/media/")[1] || "") : "";
+    if (op) db.storage.from("media").remove([op]);
+  } catch (e){ amsg(explain(e), "err"); }
+}
+$("avfile").onchange = e => setImg(e.target, "avatar_url", "avatar", 512);
+$("bgfile").onchange = e => setImg(e.target, "bg_url", "bg", 1280);
+
 async function showHome(user){
-  const { data: p, error } = await db.from("profiles").select("id,public_id,nickname,role").eq("id", user.id).single();
+  const { data: p, error } = await db.from("profiles").select("id,public_id,nickname,role,avatar_url,bg_url").eq("id", user.id).single();
   if (error || !p) return say("Не удалось загрузить профиль.", "err");
   me = p;
-  $("accnick").textContent = p.nickname + badge(p);
-  $("accid").textContent = "ID: " + p.public_id;
-  $("accav").textContent = p.nickname.slice(0, 1).toUpperCase();
+  paintAccount();
   $("ver").textContent = APP_VERSION;
   $("auth").classList.add("hidden"); $("app").classList.remove("hidden"); $("nav").classList.remove("hidden");
   $("devbtn").classList.toggle("hidden", p.role !== "admin");
@@ -235,6 +273,62 @@ async function loadUsers(){
   });
 }
 
+function avEl(u){
+  const d = el("div", "av s", (u.nickname || "?").slice(0, 1).toUpperCase());
+  if (u.avatar_url){ d.textContent = ""; const i = new Image(); i.src = u.avatar_url; i.alt = ""; d.append(i); }
+  return d;
+}
+function row(u, sub, ...extra){
+  const r = el("div", "chatrow"), w = el("div");
+  w.append(el("b", null, u.nickname + badge(u)), el("small", null, sub));
+  r.append(avEl(u), w, ...extra); return r;
+}
+async function loadFriends(){
+  const box = $("friends"); box.textContent = "Загрузка…";
+  const [f, c] = await Promise.all([
+    db.from("friendships").select("requester,req:profiles!friendships_requester_fkey(id,public_id,nickname,role,avatar_url),adr:profiles!friendships_addressee_fkey(id,public_id,nickname,role,avatar_url)").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`),
+    db.from("friendships").select("id", { count: "exact", head: true }).eq("addressee", me.id).eq("status", "pending")
+  ]);
+  $("reqbtn").textContent = "Запросы в друзья" + (c.count ? " (" + c.count + ")" : "");
+  box.textContent = "";
+  if (f.error) return box.append(el("div", "empty", "Не удалось загрузить друзей."));
+  if (!f.data.length) return box.append(el("div", "empty", "Друзей пока нет. Найди человека через поиск."));
+  f.data.forEach(x => { const u = x.req.id === me.id ? x.adr : x.req; box.append(row(u, u.public_id + " · сообщения скоро")); });
+}
+let st;
+$("q").oninput = () => { clearTimeout(st); st = setTimeout(search, 350); };
+async function search(){
+  const q = $("q").value.replace(/[^\p{L}\p{N}_-]/gu, ""), box = $("results");
+  box.textContent = "";
+  if (!q){ box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const { data, error } = await db.from("profiles").select("id,public_id,nickname,role,avatar_url").or(`public_id.ilike.*${q}*,nickname.ilike.*${q}*`).neq("id", me.id).limit(20);
+  if (error) return box.append(el("div", "empty", "Ошибка поиска."));
+  if (!data.length) return box.append(el("div", "empty", "Никого не найдено."));
+  data.forEach(u => {
+    const b = el("button", "mini", "Добавить");
+    b.onclick = async () => {
+      b.disabled = true;
+      const { error } = await db.from("friendships").insert({ requester: me.id, addressee: u.id });
+      b.textContent = !error ? "Отправлено" : (error.code === "23505" ? "Уже друзья или запрос есть" : "Ошибка");
+    };
+    box.append(row(u, u.public_id, b));
+  });
+}
+$("reqbtn").onclick = () => { const b = $("reqbox"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) loadReq(); };
+async function loadReq(){
+  const b = $("reqbox"); b.textContent = "Загрузка…";
+  const { data, error } = await db.from("friendships").select("id,req:profiles!friendships_requester_fkey(public_id,nickname,role,avatar_url)").eq("addressee", me.id).eq("status", "pending");
+  b.textContent = "";
+  if (error || !data.length) return b.append(el("div", "empty", "Запросов нет."));
+  data.forEach(r => {
+    const ok = el("button", "mini", "Принять"), no = el("button", "mini", "Отклонить");
+    ok.onclick = async () => { await db.from("friendships").update({ status: "accepted" }).eq("id", r.id); loadReq(); loadFriends(); };
+    no.onclick = async () => { await db.from("friendships").delete().eq("id", r.id); loadReq(); loadFriends(); };
+    b.append(row(r.req, r.req.public_id, ok, no));
+  });
+}
+
 $("notif").onclick = () => {
   const on = $("notif").getAttribute("aria-pressed") !== "true";
   $("notif").setAttribute("aria-pressed", on); $("notif").textContent = on ? "Вкл" : "Выкл";
@@ -253,9 +347,9 @@ function compress(file, max){
     i.src = u;
   });
 }
-async function upload(file){
-  const blob = await compress(file, 1280);
-  const path = `${me.id}/post-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+async function upload(file, prefix = "post", max = 1280){
+  const blob = await compress(file, max);
+  const path = `${me.id}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
   const { error } = await db.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
   if (error) throw error;
   return db.storage.from("media").getPublicUrl(path).data.publicUrl;
@@ -281,13 +375,14 @@ function pmsg(t, k){ const m = $("pmsg"); m.textContent = t; m.className = "msg 
 
 async function loadPosts(){
   const box = $("posts");
-  const { data, error } = await db.from("posts").select("id,body,images,created_at,author,profiles!posts_author_fkey(public_id,nickname,role)").order("created_at", { ascending: false }).limit(50);
+  const { data, error } = await db.from("posts").select("id,body,images,created_at,author,profiles!posts_author_fkey(public_id,nickname,role,avatar_url)").order("created_at", { ascending: false }).limit(50);
   box.textContent = "";
   if (error) return box.append(el("div", "empty", "Не удалось загрузить ленту."));
   if (!data.length) return box.append(el("div", "card empty", "Постов пока нет. Будь первым!"));
   data.forEach(p => {
     const a = p.profiles || {}, c = el("div", "card"), h = el("div", "phead"), w = el("div"), av = el("div", "av s", (a.nickname || "?").slice(0, 1).toUpperCase());
     w.append(el("b", null, (a.nickname || "?") + badge(a)), el("small", null, (a.public_id || "") + " · " + new Date(p.created_at).toLocaleString("ru")));
+    if (a.avatar_url){ av.textContent = ""; const i = new Image(); i.src = a.avatar_url; i.alt = ""; av.append(i); }
     h.append(av, w); c.append(h);
     if (p.body) c.append(el("p", "ptext", p.body));
     if (p.images && p.images.length){
