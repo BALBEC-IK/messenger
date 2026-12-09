@@ -40,6 +40,18 @@ nav button.on{color:var(--accent);font-weight:700}
 .gear{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px}
 .user{padding:14px 0;border-top:1px solid var(--line)}.user:first-child{border-top:0}.user b{font-size:18px}
 .user small{display:block;color:var(--muted);font-size:13px}
+.card{box-shadow:0 1px 3px rgba(20,10,60,.08)}
+button{transition:transform .08s,opacity .15s}
+button:active{transform:scale(.97)}
+nav button.on{box-shadow:inset 0 3px 0 var(--accent)}
+textarea{width:100%;padding:12px 14px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;resize:vertical}
+textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+.phead{display:flex;gap:12px;align-items:center}
+.phead small{display:block;color:var(--muted);font-size:13px}
+.av.s{width:38px;height:38px;font-size:16px;border:0}
+.ptext{white-space:pre-wrap;word-break:break-word;margin:10px 0 0}
+.toggle{min-width:64px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--accent);color:var(--on);font-size:14px;font-weight:600}
+.toggle[aria-pressed="false"]{background:none;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -66,7 +78,16 @@ nav button.on{color:var(--accent);font-weight:700}
   </section>
 
   <div id="app" class="hidden">
-    <section id="t-feed"><h1>Лента</h1><p class="sub">Посты друзей.</p><div class="card empty">Постов пока нет.</div></section>
+    <section id="t-feed">
+      <h1>Лента</h1><p class="sub">Посты друзей.</p>
+      <button class="main-btn" id="newpost" style="margin:0 0 12px">Создать пост</button>
+      <div class="card hidden" id="composer">
+        <textarea id="pbody" maxlength="2000" rows="4" placeholder="Что нового?"></textarea>
+        <div class="msg" id="pmsg"></div>
+        <button class="main-btn" id="publish" style="margin-top:6px">Опубликовать</button>
+      </div>
+      <div id="posts"></div>
+    </section>
     <section id="t-chats" class="hidden"><h1>Чаты</h1><p class="sub">Личные сообщения.</p><div class="card empty">Чаты появятся на одном из следующих шагов.</div></section>
 
     <section id="t-account" class="hidden">
@@ -80,6 +101,7 @@ nav button.on{color:var(--accent);font-weight:700}
       <button class="link" id="sback" style="text-align:left;padding:0">← Назад</button>
       <h1 style="margin-top:8px">Настройки</h1>
       <div class="card">
+        <div class="row"><span>Уведомления</span><button class="toggle" id="notif" aria-pressed="true">Вкл</button></div>
         <div class="row"><span>Конфиденциальность</span><span>скоро</span></div>
         <div class="row"><span>Версия</span><span id="ver"></span></div>
       </div>
@@ -101,7 +123,7 @@ nav button.on{color:var(--accent);font-weight:700}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -161,6 +183,7 @@ function openTab(t){
   ["feed","chats","account","settings","dev"].forEach(x => $("t-"+x).classList.toggle("hidden", x !== t));
   const on = t === "settings" ? "account" : t;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === on));
+  if (t === "feed") loadPosts();
   if (t === "dev") loadUsers();
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => openTab(b.dataset.t));
@@ -203,6 +226,42 @@ async function loadUsers(){
       d.append(btn);
     });
     box.append(d);
+  });
+}
+
+$("notif").onclick = () => {
+  const on = $("notif").getAttribute("aria-pressed") !== "true";
+  $("notif").setAttribute("aria-pressed", on); $("notif").textContent = on ? "Вкл" : "Выкл";
+};
+
+$("newpost").onclick = () => $("composer").classList.toggle("hidden");
+$("publish").onclick = async () => {
+  const body = $("pbody").value.trim();
+  if (!body) return pmsg("Напиши что-нибудь.", "err");
+  $("publish").disabled = true; pmsg("Публикую…", "ok");
+  const { error } = await db.from("posts").insert({ author: me.id, body });
+  $("publish").disabled = false;
+  if (error) return pmsg(explain(error), "err");
+  $("pbody").value = ""; pmsg(""); $("composer").classList.add("hidden"); loadPosts();
+};
+function pmsg(t, k){ const m = $("pmsg"); m.textContent = t; m.className = "msg " + (k || ""); }
+
+async function loadPosts(){
+  const box = $("posts");
+  const { data, error } = await db.from("posts").select("id,body,created_at,author,profiles!posts_author_fkey(public_id,nickname,role)").order("created_at", { ascending: false }).limit(50);
+  box.textContent = "";
+  if (error) return box.append(el("div", "empty", "Не удалось загрузить ленту."));
+  if (!data.length) return box.append(el("div", "card empty", "Постов пока нет. Будь первым!"));
+  data.forEach(p => {
+    const a = p.profiles || {}, c = el("div", "card"), h = el("div", "phead"), w = el("div"), av = el("div", "av s", (a.nickname || "?").slice(0, 1).toUpperCase());
+    w.append(el("b", null, (a.nickname || "?") + badge(a)), el("small", null, (a.public_id || "") + " · " + new Date(p.created_at).toLocaleString("ru")));
+    h.append(av, w); c.append(h, el("p", "ptext", p.body));
+    if (p.author === me.id || me.role === "admin"){
+      const d = el("button", "mini", "Удалить");
+      d.onclick = async () => { if (!confirm("Удалить этот пост?")) return; await db.from("posts").delete().eq("id", p.id); loadPosts(); };
+      c.append(d);
+    }
+    box.append(c);
   });
 }
 
