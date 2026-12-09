@@ -50,6 +50,10 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 .phead small{display:block;color:var(--muted);font-size:13px}
 .av.s{width:38px;height:38px;font-size:16px;border:0}
 .ptext{white-space:pre-wrap;word-break:break-word;margin:10px 0 0}
+.grid{display:grid;gap:4px;margin-top:10px}
+.g1{grid-template-columns:1fr}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:1fr 1fr 1fr}
+.grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--line)}
+.g1 img{aspect-ratio:auto;max-height:420px}
 .toggle{min-width:64px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--accent);color:var(--on);font-size:14px;font-weight:600}
 .toggle[aria-pressed="false"]{background:none;color:var(--muted)}
 </style>
@@ -83,6 +87,8 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
       <button class="main-btn" id="newpost" style="margin:0 0 12px">Создать пост</button>
       <div class="card hidden" id="composer">
         <textarea id="pbody" maxlength="2000" rows="4" placeholder="Что нового?"></textarea>
+        <label for="pfiles">Фото (до 10)</label>
+        <input id="pfiles" type="file" accept="image/*" multiple>
         <div class="msg" id="pmsg"></div>
         <button class="main-btn" id="publish" style="margin-top:6px">Опубликовать</button>
       </div>
@@ -123,7 +129,7 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.0";
 const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -234,31 +240,68 @@ $("notif").onclick = () => {
   $("notif").setAttribute("aria-pressed", on); $("notif").textContent = on ? "Вкл" : "Выкл";
 };
 
+function compress(file, max){
+  return new Promise((res, rej) => {
+    const i = new Image(), u = URL.createObjectURL(file);
+    i.onload = () => {
+      const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement("canvas");
+      c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
+      c.getContext("2d").drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(b => b ? res(b) : rej(new Error("Не удалось обработать фото")), "image/jpeg", .8);
+    };
+    i.onerror = () => rej(new Error("Это не картинка"));
+    i.src = u;
+  });
+}
+async function upload(file){
+  const blob = await compress(file, 1280);
+  const path = `${me.id}/post-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const { error } = await db.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
+  if (error) throw error;
+  return db.storage.from("media").getPublicUrl(path).data.publicUrl;
+}
+
 $("newpost").onclick = () => $("composer").classList.toggle("hidden");
 $("publish").onclick = async () => {
-  const body = $("pbody").value.trim();
-  if (!body) return pmsg("Напиши что-нибудь.", "err");
+  const body = $("pbody").value.trim(), files = [...$("pfiles").files];
+  if (!body && !files.length) return pmsg("Напиши что-нибудь или добавь фото.", "err");
+  if (files.length > 10) return pmsg("Максимум 10 фото.", "err");
   $("publish").disabled = true; pmsg("Публикую…", "ok");
-  const { error } = await db.from("posts").insert({ author: me.id, body });
+  let error = null;
+  try {
+    const images = [];
+    for (const f of files) images.push(await upload(f));
+    ({ error } = await db.from("posts").insert({ author: me.id, body, images }));
+  } catch (e){ error = e; }
   $("publish").disabled = false;
   if (error) return pmsg(explain(error), "err");
-  $("pbody").value = ""; pmsg(""); $("composer").classList.add("hidden"); loadPosts();
+  $("pbody").value = ""; $("pfiles").value = ""; pmsg(""); $("composer").classList.add("hidden"); loadPosts();
 };
 function pmsg(t, k){ const m = $("pmsg"); m.textContent = t; m.className = "msg " + (k || ""); }
 
 async function loadPosts(){
   const box = $("posts");
-  const { data, error } = await db.from("posts").select("id,body,created_at,author,profiles!posts_author_fkey(public_id,nickname,role)").order("created_at", { ascending: false }).limit(50);
+  const { data, error } = await db.from("posts").select("id,body,images,created_at,author,profiles!posts_author_fkey(public_id,nickname,role)").order("created_at", { ascending: false }).limit(50);
   box.textContent = "";
   if (error) return box.append(el("div", "empty", "Не удалось загрузить ленту."));
   if (!data.length) return box.append(el("div", "card empty", "Постов пока нет. Будь первым!"));
   data.forEach(p => {
     const a = p.profiles || {}, c = el("div", "card"), h = el("div", "phead"), w = el("div"), av = el("div", "av s", (a.nickname || "?").slice(0, 1).toUpperCase());
     w.append(el("b", null, (a.nickname || "?") + badge(a)), el("small", null, (a.public_id || "") + " · " + new Date(p.created_at).toLocaleString("ru")));
-    h.append(av, w); c.append(h, el("p", "ptext", p.body));
+    h.append(av, w); c.append(h);
+    if (p.body) c.append(el("p", "ptext", p.body));
+    if (p.images && p.images.length){
+      const g = el("div", "grid g" + Math.min(p.images.length, 3));
+      p.images.forEach(u => { const i = new Image(); i.src = u; i.loading = "lazy"; i.alt = ""; g.append(i); });
+      c.append(g);
+    }
     if (p.author === me.id || me.role === "admin"){
       const d = el("button", "mini", "Удалить");
-      d.onclick = async () => { if (!confirm("Удалить этот пост?")) return; await db.from("posts").delete().eq("id", p.id); loadPosts(); };
+      d.onclick = async () => { if (!confirm("Удалить этот пост?")) return; 
+        const paths = (p.images || []).map(u => decodeURIComponent(u.split("/media/")[1] || "")).filter(Boolean);
+        const { error } = await db.from("posts").delete().eq("id", p.id);
+        if (!error && paths.length) await db.storage.from("media").remove(paths);
+        loadPosts(); };
       c.append(d);
     }
     box.append(c);
