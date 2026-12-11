@@ -71,6 +71,7 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 .bub.me{margin-left:auto;background:var(--accent);color:var(--on);border-color:var(--accent)}
 .bub small{display:block;opacity:.65;font-size:11px}
 .cform{display:flex;gap:8px;margin-top:10px}.cform input{flex:1}.cform button{width:auto;margin:0;padding:0 18px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#35c46b;margin-right:6px}
 .toggle{min-width:64px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--accent);color:var(--on);font-size:14px;font-weight:600}
 .toggle[aria-pressed="false"]{background:none;color:var(--muted)}
 </style>
@@ -164,7 +165,8 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
     </section>
 
     <section id="t-dev" class="hidden">
-      <h1>Разработчик</h1><p class="sub" id="devcount"></p>
+      <div class="top"><h1>Разработчик</h1><button class="pill" id="devref">Обновить</button></div>
+      <p class="sub" id="devcount"></p>
       <div class="card" id="users"></div>
     </section>
   </div>
@@ -178,7 +180,7 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION = "0.8.0";
+const APP_VERSION = "0.8.1";
 const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -292,8 +294,10 @@ async function showHome(user){
   $("auth").classList.add("hidden"); $("app").classList.remove("hidden"); $("nav").classList.remove("hidden");
   $("devbtn").classList.toggle("hidden", p.role !== "admin");
   openTab("feed");
-  db.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", user.id).then(() => {});
+  const beat = () => { if (me && document.visibilityState === "visible") db.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", me.id).then(() => {}); };
+  beat(); if (!window.hb) window.hb = setInterval(beat, 60000);
 }
+$("devref").onclick = () => loadUsers();
 
 $("logout").onclick = async () => {
   if (!await ask("Вы действительно хотите выйти из аккаунта?", "Выйти")) return;
@@ -305,12 +309,22 @@ async function loadUsers(){
   const box = $("users"); box.textContent = "Загрузка…";
   const { data, error } = await db.from("profiles").select("id,public_id,nickname,role,avatar_url,bg_url,created_at,last_seen").order("created_at");
   if (error) return box.textContent = "Не удалось загрузить список.";
-  $("devcount").textContent = "Всего аккаунтов: " + data.length;
+  const now = Date.now(), isOn = u => now - new Date(u.last_seen) < 3 * 60 * 1000;
+  $("devcount").textContent = "Всего аккаунтов: " + data.length + " · Онлайн: " + data.filter(isOn).length;
   box.textContent = "";
   data.forEach(u => {
-    const d = el("div", "user");
-    d.append(el("b", null, u.public_id + " · " + u.nickname + (u.role === "admin" ? " (админ)" : "")),
-      el("small", null, "Создан: " + new Date(u.created_at).toLocaleDateString("ru") + ", в сети: " + new Date(u.last_seen).toLocaleString("ru")));
+    const d = el("div", "user"), top = el("div", "phead"), w = el("div"), nm = el("b");
+    if (isOn(u)) nm.append(el("span", "dot"));
+    nm.append(u.public_id + " · " + u.nickname + (u.role === "admin" ? " (админ)" : ""));
+    const info = [
+      el("small", null, "Создан: " + new Date(u.created_at).toLocaleDateString("ru") + ", в сети: " + new Date(u.last_seen).toLocaleString("ru")),
+      el("small", null, "Фон: " + (u.bg_url ? "есть" : "нет"))
+    ];
+    if ((u.avatar_url && !safe(u.avatar_url)) || (u.bg_url && !safe(u.bg_url))){
+      const warn = el("small", null, "Внимание: картинка не из хранилища VOID"); warn.style.color = "var(--err)"; info.push(warn);
+    }
+    w.append(nm, ...info); top.append(avEl(u), w); top.style.cursor = "pointer"; top.onclick = () => openProfile(u.id);
+    d.append(top);
     [["Убрать аву","avatar_url"],["Убрать фон","bg_url"]].forEach(([name, col]) => {
       const btn = el("button", "mini", name); btn.disabled = !u[col];
       btn.onclick = async () => { btn.disabled = true; await db.from("profiles").update({ [col]: null }).eq("id", u.id); loadUsers(); };
