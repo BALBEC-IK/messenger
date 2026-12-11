@@ -144,6 +144,14 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
       <div class="card"><b>Лайки</b><small style="display:block;color:var(--muted)">Здесь будут твои лайки. Их видишь только ты.</small></div>
     </section>
 
+    <section id="t-profile" class="hidden">
+      <button class="link" id="pback" style="text-align:left;padding:0">← Назад</button>
+      <div class="banner" id="pbanner" style="margin-top:10px"></div>
+      <div class="acctop"><div class="av" id="pav"></div></div>
+      <h1 id="pnick"></h1><p class="sub" id="pid"></p>
+      <div id="pact"></div>
+    </section>
+
     <section id="t-settings" class="hidden">
       <button class="link" id="sback" style="text-align:left;padding:0">← Назад</button>
       <h1 style="margin-top:8px">Настройки</h1>
@@ -170,14 +178,15 @@ textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const APP_VERSION = "0.7.0";
+const APP_VERSION = "0.8.0";
 const SUPABASE_URL = "https://bvvtrlainrxjvtyvbojt.supabase.co";
 const SUPABASE_KEY = "sb_publishable_jkGIyMIVIYFsRJyubxy9dw_wjwKw7Qr";
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const badge = u => u.role === "admin" ? " ✓" : "";
-let me = null, isSignup = false;
+const safe = u => (typeof u === "string" && u.startsWith(SUPABASE_URL + "/storage/v1/object/public/media/")) ? u : null;
+let me = null, isSignup = false, cur = "feed";
 
 function ask(text, yes = "Да", danger = true){
   return new Promise(res => {
@@ -238,8 +247,9 @@ $("go").onclick = async () => {
 };
 
 function openTab(t){
-  ["feed","chats","account","settings","dev"].forEach(x => $("t-"+x).classList.toggle("hidden", x !== t));
-  const on = t === "settings" ? "account" : t;
+  ["feed","chats","account","settings","dev","profile"].forEach(x => $("t-"+x).classList.toggle("hidden", x !== t));
+  if (t !== "profile") cur = t;
+  const on = t === "settings" ? "account" : (t === "profile" ? cur : t);
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === on));
   if (t === "feed") loadPosts();
   if (t === "chats"){ closeChat(); renderSvc(); loadFriends(); }
@@ -345,27 +355,64 @@ $("csend").onclick = async () => {
 $("cin").onkeydown = e => { if (e.key === "Enter") $("csend").click(); };
 $("cback").onclick = closeChat;
 
+async function openProfile(id){
+  if (id === me.id) return openTab("account");
+  openTab("profile");
+  $("pnick").textContent = "Загрузка…"; $("pid").textContent = ""; $("pact").textContent = "";
+  const [r, f] = await Promise.all([
+    db.from("profiles").select("id,public_id,nickname,role,avatar_url,bg_url").eq("id", id).single(),
+    db.from("friendships").select("id,requester,addressee,status").or(`requester.eq.${id},addressee.eq.${id}`)
+  ]);
+  const u = r.data;
+  if (!u){ $("pnick").textContent = "Профиль не найден"; return; }
+  $("pnick").textContent = u.nickname + badge(u); $("pid").textContent = "ID: " + u.public_id;
+  const a = $("pav"); a.textContent = "";
+  if (safe(u.avatar_url)){ const i = new Image(); i.src = u.avatar_url; i.alt = ""; a.append(i); } else a.textContent = u.nickname.slice(0, 1).toUpperCase();
+  $("pbanner").style.backgroundImage = safe(u.bg_url) ? `url("${u.bg_url}")` : "none";
+  const x = (f.data || [])[0], box = $("pact");
+  const btn = (t, fn, red) => {
+    const b = el("button", "mini", t); if (red) b.style.color = "var(--err)";
+    b.onclick = async () => { b.disabled = true; await fn(); openProfile(id); }; return b;
+  };
+  if (!x) box.append(btn("Добавить в друзья", () => db.from("friendships").insert({ requester: me.id, addressee: id })));
+  else if (x.status === "accepted") box.append(el("span", null, "В друзьях  "), btn("Удалить из друзей", async () => {
+    if (await ask("Удалить " + u.nickname + " из друзей?", "Удалить")) await db.from("friendships").delete().eq("id", x.id);
+  }, true));
+  else if (x.requester === me.id) box.append(el("span", null, "Запрос отправлен"));
+  else box.append(btn("Принять", () => db.from("friendships").update({ status: "accepted" }).eq("id", x.id)), btn("Отклонить", () => db.from("friendships").delete().eq("id", x.id)));
+}
+$("pback").onclick = () => openTab(cur);
+
 function avEl(u){
   const d = el("div", "av s", (u.nickname || "?").slice(0, 1).toUpperCase());
-  if (u.avatar_url){ d.textContent = ""; const i = new Image(); i.src = u.avatar_url; i.alt = ""; d.append(i); }
+  if (safe(u.avatar_url)){ d.textContent = ""; const i = new Image(); i.src = u.avatar_url; i.alt = ""; d.append(i); }
   return d;
 }
 function row(u, sub, ...extra){
   const r = el("div", "chatrow"), w = el("div");
   w.append(el("b", null, u.nickname + badge(u)), el("small", null, sub));
-  r.append(avEl(u), w, ...extra); return r;
+  const a = avEl(u);
+  [a, w].forEach(n => { n.style.cursor = "pointer"; n.onclick = () => openProfile(u.id); });
+  r.append(a, w, ...extra); return r;
 }
 async function loadFriends(){
   const box = $("friends"); box.textContent = "Загрузка…";
   const [f, c] = await Promise.all([
-    db.from("friendships").select("requester,req:profiles!friendships_requester_fkey(id,public_id,nickname,role,avatar_url),adr:profiles!friendships_addressee_fkey(id,public_id,nickname,role,avatar_url)").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`),
+    db.from("friendships").select("id,requester,req:profiles!friendships_requester_fkey(id,public_id,nickname,role,avatar_url),adr:profiles!friendships_addressee_fkey(id,public_id,nickname,role,avatar_url)").eq("status", "accepted").or(`requester.eq.${me.id},addressee.eq.${me.id}`),
     db.from("friendships").select("id", { count: "exact", head: true }).eq("addressee", me.id).eq("status", "pending")
   ]);
   $("reqbtn").textContent = "Запросы в друзья" + (c.count ? " (" + c.count + ")" : "");
   box.textContent = "";
   if (f.error) return box.append(el("div", "empty", "Не удалось загрузить друзей."));
   if (!f.data.length) return box.append(el("div", "empty", "Друзей пока нет. Найди человека через поиск."));
-  f.data.forEach(x => { const u = x.req.id === me.id ? x.adr : x.req; box.append(row(u, u.public_id + " · сообщения скоро")); });
+  f.data.forEach(x => {
+    const u = x.req.id === me.id ? x.adr : x.req, d = el("button", "mini", "Удалить");
+    d.onclick = async () => {
+      if (!await ask("Удалить " + u.nickname + " из друзей?", "Удалить")) return;
+      await db.from("friendships").delete().eq("id", x.id); loadFriends();
+    };
+    box.append(row(u, u.public_id + " · сообщения скоро", d));
+  });
 }
 let st, sid = 0;
 $("q").oninput = () => { clearTimeout(st); st = setTimeout(search, 350); };
@@ -373,12 +420,23 @@ async function search(){
   const q = $("q").value.replace(/[^\p{L}\p{N}_-]/gu, ""), box = $("results");
   const my = ++sid;
   if (!q){ box.textContent = ""; box.classList.add("hidden"); return; }
-  const { data, error } = await db.from("profiles").select("id,public_id,nickname,role,avatar_url").or(`public_id.ilike.*${q}*,nickname.ilike.*${q}*`).neq("id", me.id).limit(20);
+  const [r, f] = await Promise.all([
+    db.from("profiles").select("id,public_id,nickname,role,avatar_url").or(`public_id.ilike.*${q}*,nickname.ilike.*${q}*`).neq("id", me.id).limit(20),
+    db.from("friendships").select("requester,addressee,status")
+  ]);
+  const { data, error } = r, rel = {};
+  (f.data || []).forEach(x => { rel[x.requester === me.id ? x.addressee : x.requester] = x; });
   if (my !== sid) return;
   box.classList.remove("hidden"); box.textContent = "";
   if (error) return box.append(el("div", "empty", "Ошибка поиска."));
   if (!data.length) return box.append(el("div", "empty", "Никого не найдено."));
   data.forEach(u => {
+    const x = rel[u.id];
+    if (x){
+      const sp = el("span", null, x.status === "accepted" ? "В друзьях" : (x.requester === me.id ? "Запрос отправлен" : "Ждёт твоего ответа"));
+      sp.style.cssText = "color:var(--muted);font-size:14px";
+      box.append(row(u, u.public_id, sp)); return;
+    }
     const b = el("button", "mini", "Добавить");
     b.onclick = async () => {
       b.disabled = true;
@@ -391,7 +449,7 @@ async function search(){
 $("reqbtn").onclick = () => { const b = $("reqbox"); b.classList.toggle("hidden"); if (!b.classList.contains("hidden")) loadReq(); };
 async function loadReq(){
   const b = $("reqbox"); b.textContent = "Загрузка…";
-  const { data, error } = await db.from("friendships").select("id,req:profiles!friendships_requester_fkey(public_id,nickname,role,avatar_url)").eq("addressee", me.id).eq("status", "pending");
+  const { data, error } = await db.from("friendships").select("id,req:profiles!friendships_requester_fkey(id,public_id,nickname,role,avatar_url)").eq("addressee", me.id).eq("status", "pending");
   b.textContent = "";
   if (error || !data.length) return b.append(el("div", "empty", "Запросов нет."));
   data.forEach(r => {
@@ -455,12 +513,13 @@ async function loadPosts(){
   data.forEach(p => {
     const a = p.profiles || {}, c = el("div", "card"), h = el("div", "phead"), w = el("div"), av = el("div", "av s", (a.nickname || "?").slice(0, 1).toUpperCase());
     w.append(el("b", null, (a.nickname || "?") + badge(a)), el("small", null, (a.public_id || "") + " · " + new Date(p.created_at).toLocaleString("ru")));
-    if (a.avatar_url){ av.textContent = ""; const i = new Image(); i.src = a.avatar_url; i.alt = ""; av.append(i); }
+    if (safe(a.avatar_url)){ av.textContent = ""; const i = new Image(); i.src = a.avatar_url; i.alt = ""; av.append(i); }
+    h.style.cursor = "pointer"; h.onclick = () => openProfile(p.author);
     h.append(av, w); c.append(h);
     if (p.body) c.append(el("p", "ptext", p.body));
     if (p.images && p.images.length){
       const g = el("div", "grid g" + Math.min(p.images.length, 3));
-      p.images.forEach(u => { const i = new Image(); i.src = u; i.loading = "lazy"; i.alt = ""; g.append(i); });
+      p.images.map(safe).filter(Boolean).forEach(u => { const i = new Image(); i.src = u; i.loading = "lazy"; i.alt = ""; g.append(i); });
       c.append(g);
     }
     if (p.author === me.id || me.role === "admin"){
